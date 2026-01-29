@@ -371,7 +371,8 @@ class DictationApp:
                 break
 
     async def _receive_text(self, ws):
-        last_partial = ""
+        last_typed_text = ""  # Track the actual text we've typed
+
         while self.is_recording:
             try:
                 response = await asyncio.wait_for(ws.recv(), timeout=0.5)
@@ -380,17 +381,24 @@ class DictationApp:
 
                 if msg_type == "partial_transcript":
                     partial = data.get("text", "")
-                    if partial and partial != last_partial:
+                    if partial:
+                        # Update status label
                         self.root.after(
                             0, lambda p=partial: self.status_label.configure(text=p[-20:], text_color="#66ff66")
                         )
-                        last_partial = partial
+                        # Prepare text with leading space if needed
+                        text_to_type = " " + partial if partial[0] not in ".,!?;:" else partial
+                        if text_to_type != last_typed_text:
+                            self.root.after(0, lambda new=text_to_type, old=last_typed_text: self._update_text(new, old))
+                            last_typed_text = text_to_type
 
                 elif msg_type in ("committed_transcript", "committed_transcript_with_timestamps"):
                     text = data.get("text", "")
                     if text:
-                        self.root.after(0, lambda t=text: self._type_text(t))
-                        last_partial = ""
+                        # Prepare final text
+                        final_text = " " + text if text[0] not in ".,!?;:" else text
+                        self.root.after(0, lambda new=final_text, old=last_typed_text: self._update_text(new, old, is_final=True))
+                        last_typed_text = ""
 
             except asyncio.TimeoutError:
                 continue
@@ -400,12 +408,28 @@ class DictationApp:
                 print(f"Receive error: {e}")
                 break
 
-    def _type_text(self, text):
-        """Type text to the currently focused window."""
-        if text and text[0] not in ".,!?;:":
-            text = " " + text
-        self.keyboard.type(text)
-        self.status_label.configure(text="Listening...", text_color="#66ff66")
+    def _update_text(self, new_text, old_text, is_final=False):
+        """Update typed text, only changing what differs."""
+        # Find common prefix
+        common_len = 0
+        min_len = min(len(old_text), len(new_text))
+        for i in range(min_len):
+            if old_text[i] != new_text[i]:
+                break
+            common_len += 1
+
+        # Delete characters after common prefix
+        chars_to_delete = len(old_text) - common_len
+        for _ in range(chars_to_delete):
+            self.keyboard.tap(Key.backspace)
+
+        # Type new characters after common prefix
+        new_suffix = new_text[common_len:]
+        if new_suffix:
+            self.keyboard.type(new_suffix)
+
+        if is_final:
+            self.status_label.configure(text="Listening...", text_color="#66ff66")
 
     def run(self):
         self.root.mainloop()
