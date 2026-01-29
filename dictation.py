@@ -9,6 +9,7 @@ Usage:
 
 import asyncio
 import base64
+import ctypes
 import json
 import os
 import sys
@@ -52,7 +53,7 @@ class DictationApp:
 
         self.root = ctk.CTk()
         self.root.title("Dictation")
-        self.root.geometry("220x60")
+        self.root.geometry("255x60")
         self.root.resizable(False, False)
         self.root.attributes("-topmost", True)
         self.root.overrideredirect(True)  # Borderless
@@ -60,6 +61,10 @@ class DictationApp:
         # Make corners transparent (Windows)
         self.root.configure(fg_color="#010101")
         self.root.wm_attributes("-transparentcolor", "#010101")
+
+        # Prevent window from stealing focus (Windows)
+        self.root.update_idletasks()
+        self._set_no_activate()
 
         self.is_recording = False
         self.audio = pyaudio.PyAudio()
@@ -69,6 +74,7 @@ class DictationApp:
         self.loop = None
         self.ws_thread = None
         self.selected_language = ctk.StringVar(value="EN")
+        self.full_transcript = ""  # Store all dictated text
 
         self._setup_ui()
         self._make_draggable()
@@ -100,9 +106,10 @@ class DictationApp:
         )
         self.toggle_btn.pack(side="left", padx=(0, 12))
 
-        # Text labels container (middle)
-        text_frame = ctk.CTkFrame(inner, fg_color="transparent")
-        text_frame.pack(side="left", fill="both", expand=True)
+        # Text labels container (middle, fixed width)
+        text_frame = ctk.CTkFrame(inner, fg_color="transparent", width=90)
+        text_frame.pack(side="left", fill="y")
+        text_frame.pack_propagate(False)
 
         # Main status text
         self.status_label = ctk.CTkLabel(
@@ -132,7 +139,7 @@ class DictationApp:
         self.lang_menu.set("English")
         self.lang_menu.pack(anchor="w")
 
-        # Close button (right side)
+        # Close button (rightmost)
         self.close_btn = ctk.CTkButton(
             inner,
             text="✕",
@@ -147,6 +154,33 @@ class DictationApp:
         )
         self.close_btn.pack(side="right")
 
+        # Show transcript button (left of close)
+        self.show_text_btn = ctk.CTkButton(
+            inner,
+            text="📝",
+            command=self._show_transcript,
+            width=28,
+            height=28,
+            corner_radius=8,
+            font=ctk.CTkFont(size=12),
+            fg_color="#2a2a4a",
+            hover_color="#3a3a5a",
+            text_color="#888888",
+        )
+        self.show_text_btn.pack(side="right", padx=(0, 5))
+
+    def _set_no_activate(self):
+        """Set window to not steal focus when clicked (Windows only)."""
+        try:
+            hwnd = ctypes.windll.user32.GetParent(self.root.winfo_id())
+            # WS_EX_NOACTIVATE = 0x08000000
+            GWL_EXSTYLE = -20
+            WS_EX_NOACTIVATE = 0x08000000
+            style = ctypes.windll.user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+            ctypes.windll.user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE)
+        except Exception:
+            pass  # Ignore on non-Windows platforms
+
     def _on_language_change(self, choice):
         """Handle language dropdown change."""
         lang_map = {
@@ -154,6 +188,89 @@ class DictationApp:
             "Spanish": "ES", "French": "FR"
         }
         self.selected_language.set(lang_map.get(choice, "EN"))
+
+    def _show_transcript(self):
+        """Show popup window with full transcript."""
+        popup = ctk.CTkToplevel(self.root)
+        popup.title("Transcript")
+        popup.geometry("400x300")
+        popup.attributes("-topmost", True)
+
+        # Center popup relative to main window
+        popup.update_idletasks()
+        x = self.root.winfo_x() + (self.root.winfo_width() - 400) // 2
+        y = self.root.winfo_y() - 320
+        popup.geometry(f"+{x}+{y}")
+
+        # Main frame
+        frame = ctk.CTkFrame(popup, corner_radius=0, fg_color="#1a1a2e")
+        frame.pack(fill="both", expand=True)
+
+        # Text box
+        text_box = ctk.CTkTextbox(
+            frame,
+            font=ctk.CTkFont(size=13),
+            fg_color="#2a2a4a",
+            text_color="#ffffff",
+            wrap="word",
+        )
+        text_box.pack(fill="both", expand=True, padx=10, pady=10)
+
+        if self.full_transcript:
+            text_box.insert("1.0", self.full_transcript)
+        else:
+            text_box.insert("1.0", "(No text dictated yet)")
+            text_box.configure(text_color="#888888")
+
+        # Buttons frame
+        btn_frame = ctk.CTkFrame(frame, fg_color="transparent")
+        btn_frame.pack(fill="x", padx=10, pady=(0, 10))
+
+        # Copy button
+        def copy_text():
+            self.root.clipboard_clear()
+            self.root.clipboard_append(self.full_transcript)
+
+        copy_btn = ctk.CTkButton(
+            btn_frame,
+            text="Copy",
+            command=copy_text,
+            width=80,
+            height=28,
+            fg_color="#2a2a4a",
+            hover_color="#3a3a5a",
+        )
+        copy_btn.pack(side="left")
+
+        # Clear button
+        def clear_text():
+            self.full_transcript = ""
+            text_box.delete("1.0", "end")
+            text_box.insert("1.0", "(No text dictated yet)")
+            text_box.configure(text_color="#888888")
+
+        clear_btn = ctk.CTkButton(
+            btn_frame,
+            text="Clear",
+            command=clear_text,
+            width=80,
+            height=28,
+            fg_color="#2a2a4a",
+            hover_color="#cc3333",
+        )
+        clear_btn.pack(side="left", padx=(10, 0))
+
+        # Close button
+        close_btn = ctk.CTkButton(
+            btn_frame,
+            text="Close",
+            command=popup.destroy,
+            width=80,
+            height=28,
+            fg_color="#2a2a4a",
+            hover_color="#3a3a5a",
+        )
+        close_btn.pack(side="right")
 
     def _setup_hotkey(self):
         """Setup global hotkey (Ctrl+Shift+Space) to toggle recording."""
@@ -284,6 +401,8 @@ class DictationApp:
                 time.sleep(0.1)
 
             if self.is_recording:
+                # Store in full transcript
+                self.full_transcript += " " + phrase
                 self.root.after(0, lambda t=phrase: self._type_text(t))
 
     def _run_async_loop(self):
@@ -398,6 +517,8 @@ class DictationApp:
                         # Prepare final text
                         final_text = " " + text if text[0] not in ".,!?;:" else text
                         self.root.after(0, lambda new=final_text, old=last_typed_text: self._update_text(new, old, is_final=True))
+                        # Store in full transcript
+                        self.full_transcript += final_text
                         last_typed_text = ""
 
             except asyncio.TimeoutError:
